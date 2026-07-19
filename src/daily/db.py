@@ -27,7 +27,7 @@ def init():
             name TEXT UNIQUE NOT NULL COLLATE NOCASE,
             status TEXT DEFAULT 'active',
             path TEXT,
-            created_at TEXT DEFAULT (datetime('now'))
+            created_at TEXT DEFAULT (datetime('now', 'localtime'))
         );
         CREATE TABLE IF NOT EXISTS entries (
             id INTEGER PRIMARY KEY,
@@ -35,7 +35,7 @@ def init():
             type TEXT NOT NULL CHECK(type IN ('log','plan','note')),
             message TEXT NOT NULL,
             done INTEGER DEFAULT 0,
-            created_at TEXT DEFAULT (datetime('now'))
+            created_at TEXT DEFAULT (datetime('now', 'localtime'))
         );
         CREATE INDEX IF NOT EXISTS idx_entries_project ON entries(project_id);
         CREATE INDEX IF NOT EXISTS idx_entries_created ON entries(created_at);
@@ -46,12 +46,16 @@ def init():
 
 # --- Projects ---
 
+def _now() -> str:
+    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+
 def add_project(name: str, path: str | None = None) -> int:
     conn = _connect()
     try:
         cur = conn.execute(
-            'INSERT INTO projects (name, path) VALUES (?, ?)',
-            (name.strip(), path)
+            'INSERT INTO projects (name, path, created_at) VALUES (?, ?, ?)',
+            (name.strip(), path, _now())
         )
         conn.commit()
         return cur.lastrowid
@@ -89,8 +93,8 @@ def list_projects() -> list[dict]:
 def add_entry(project_id: int, etype: str, message: str) -> int:
     conn = _connect()
     cur = conn.execute(
-        'INSERT INTO entries (project_id, type, message) VALUES (?, ?, ?)',
-        (project_id, etype, message.strip())
+        'INSERT INTO entries (project_id, type, message, created_at) VALUES (?, ?, ?, ?)',
+        (project_id, etype, message.strip(), _now())
     )
     conn.commit()
     conn.close()
