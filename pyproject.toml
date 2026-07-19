@@ -1,0 +1,11 @@
+[project]
+name = "daily"
+version = "0.1.0"
+description = "Project status tracker — log what you work on, recall yesterday, plan today"
+requires-python = ">=3.10"
+
+[project.scripts]
+daily = "daily.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
