@@ -38,13 +38,15 @@ daily
 | `daily` | Interactive check-in — shows yesterday + today, prompts for new log |
 | `daily prompt` | Same as above (explicit) |
 | `daily add <name> [--path <dir>]` | Register a new project |
-| `daily log <project> <message>` | Log what you just did |
-| `daily plan <project> <todo>` | Add a next-step todo |
+| `daily log <project> <message>` | Log what you just did (duplicates detection & confirmation) |
+| `daily plan <project> <todo>` | Add a next-step todo (duplicates detection & confirmation) |
 | `daily done <project> <id>` | Mark a plan as done |
 | `daily status [project]` | Show all projects or a single project |
 | `daily yesterday` | Show what you did yesterday |
 | `daily recent --limit N` | Show last N entries across all projects |
 | `daily gitlog <project> [--since d]` | Show git commits for a project |
+
+> **Duplicate detection**: `log`, `plan`, and interactive `prompt` check for same-day duplicates (same project, same type, same message). If found, you are asked to confirm before inserting.
 
 ### Options
 

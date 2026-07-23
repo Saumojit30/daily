@@ -90,6 +90,16 @@ def list_projects() -> list[dict]:
 
 # --- Entries ---
 
+def find_duplicate_entry(project_id: int, etype: str, message: str, date_str: str) -> dict | None:
+    conn = _connect()
+    row = conn.execute(
+        'SELECT * FROM entries WHERE project_id = ? AND type = ? AND message = ? AND DATE(created_at) = ?',
+        (project_id, etype, message.strip(), date_str)
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
 def add_entry(project_id: int, etype: str, message: str) -> int:
     conn = _connect()
     cur = conn.execute(
