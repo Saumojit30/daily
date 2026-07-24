@@ -2,7 +2,7 @@
 name = "daily"
 version = "0.1.0"
 description = "Project status tracker — log what you work on, recall yesterday, plan today"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 [project.scripts]
 daily = "daily.cli:main"

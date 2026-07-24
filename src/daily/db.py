@@ -159,6 +159,109 @@ def mark_done(entry_id: int, project_id: int) -> bool:
     return cur.rowcount > 0
 
 
+def get_entry(entry_id: int) -> dict | None:
+    conn = _connect()
+    row = conn.execute(
+        'SELECT e.*, p.name as project_name FROM entries e'
+        ' JOIN projects p ON e.project_id = p.id'
+        ' WHERE e.id = ?',
+        (entry_id,)
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def update_entry(entry_id: int, message: str) -> bool:
+    conn = _connect()
+    cur = conn.execute(
+        'UPDATE entries SET message = ? WHERE id = ?',
+        (message.strip(), entry_id)
+    )
+    conn.commit()
+    conn.close()
+    return cur.rowcount > 0
+
+
+def delete_entry(entry_id: int) -> bool:
+    conn = _connect()
+    cur = conn.execute('DELETE FROM entries WHERE id = ?', (entry_id,))
+    conn.commit()
+    conn.close()
+    return cur.rowcount > 0
+
+
+def mark_undone(entry_id: int, project_id: int) -> bool:
+    conn = _connect()
+    cur = conn.execute(
+        'UPDATE entries SET done = 0 WHERE id = ? AND project_id = ? AND type = \'plan\'',
+        (entry_id, project_id)
+    )
+    conn.commit()
+    conn.close()
+    return cur.rowcount > 0
+
+
+def search_entries(keyword: str, project_id: int | None = None, etype: str | None = None, limit: int = 10) -> list[dict]:
+    conn = _connect()
+    parts = [
+        'SELECT e.*, p.name as project_name FROM entries e'
+        ' JOIN projects p ON e.project_id = p.id'
+        ' WHERE e.message LIKE ?'
+    ]
+    params = [f'%{keyword}%']
+    if project_id is not None:
+        parts.append('AND e.project_id = ?')
+        params.append(project_id)
+    if etype:
+        parts.append('AND e.type = ?')
+        params.append(etype)
+    parts.append('ORDER BY e.created_at DESC LIMIT ?')
+    params.append(limit)
+    rows = conn.execute(' '.join(parts), params).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def week_start() -> str:
+    from datetime import timedelta
+    t = date.today()
+    monday = t - timedelta(days=t.weekday())
+    return monday.strftime('%Y-%m-%d') + ' 00:00:00'
+
+
+def get_week_entries() -> list[dict]:
+    return get_all_entries(limit=9999, since=week_start())
+
+
+def get_week_stats() -> dict:
+    entries = get_week_entries()
+    entries = [e for e in entries if e['created_at'] >= week_start()]
+    total_logs = sum(1 for e in entries if e['type'] == 'log')
+    total_plans = sum(1 for e in entries if e['type'] == 'plan')
+    total_notes = sum(1 for e in entries if e['type'] == 'note')
+    plans_done = sum(1 for e in entries if e['type'] == 'plan' and e['done'])
+    projects = {}
+    for e in entries:
+        pname = e['project_name']
+        if pname not in projects:
+            projects[pname] = {'logs': 0, 'plans': 0, 'notes': 0, 'plans_done': 0}
+        if e['type'] == 'log':
+            projects[pname]['logs'] += 1
+        elif e['type'] == 'plan':
+            projects[pname]['plans'] += 1
+            if e['done']:
+                projects[pname]['plans_done'] += 1
+        elif e['type'] == 'note':
+            projects[pname]['notes'] += 1
+    return {
+        'total_logs': total_logs,
+        'total_plans': total_plans,
+        'total_notes': total_notes,
+        'plans_done': plans_done,
+        'projects': projects,
+    }
+
+
 def today_start() -> str:
     return date.today().strftime('%Y-%m-%d') + ' 00:00:00'
 

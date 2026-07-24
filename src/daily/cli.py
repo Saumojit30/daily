@@ -2,6 +2,7 @@ import argparse
 import sys
 from datetime import date, timedelta
 
+from daily import config as cfg
 from daily import db
 from daily import display as disp
 from daily import gitlog
@@ -10,11 +11,13 @@ from daily import gitlog
 def main():
     db.init()
 
+    conf = cfg.load_config()
+
     parser = argparse.ArgumentParser(
         prog='daily',
         description='Project status tracker -- log work, recall yesterday, plan today',
     )
-    parser.add_argument('--limit', '-n', type=int, default=5,
+    parser.add_argument('--limit', '-n', type=int, default=conf.prompt_limit,
                         help='Number of recent entries to show during prompt')
     sub = parser.add_subparsers(dest='command', metavar='<command>')
 
@@ -33,15 +36,30 @@ def main():
     p_plan.add_argument('project', help='Project name')
     p_plan.add_argument('todo', nargs='+', help='Todo description')
 
+    # --- note ---
+    p_note = sub.add_parser('note', help='Add a note (detects and warns on same-day duplicates)')
+    p_note.add_argument('project', help='Project name')
+    p_note.add_argument('message', nargs='+', help='Note text')
+
     # --- done ---
-    p_done = sub.add_parser('done', help='Mark a plan as done')
+    p_done = sub.add_parser('done', help='Mark/unmark a plan as done')
     p_done.add_argument('project', help='Project name')
     p_done.add_argument('todo_id', type=int, help='Entry ID to mark done')
+    p_done.add_argument('--undo', action='store_true', help='Un-mark a plan as done')
+
+    # --- edit ---
+    p_edit = sub.add_parser('edit', help='Edit an entry message by ID')
+    p_edit.add_argument('entry_id', type=int, help='Entry ID to edit')
+    p_edit.add_argument('message', nargs='+', help='New message')
+
+    # --- rm ---
+    p_rm = sub.add_parser('rm', help='Delete an entry by ID (with confirmation)')
+    p_rm.add_argument('entry_id', type=int, help='Entry ID to delete')
 
     # --- status ---
     p_st = sub.add_parser('status', help='Show project(s) status')
     p_st.add_argument('project', nargs='?', help='Specific project')
-    p_st.add_argument('--limit', type=int, default=3, help='Entries per project')
+    p_st.add_argument('--limit', type=int, default=conf.status_limit, help='Entries per project')
     p_st.add_argument('--json', action='store_true', help='JSON output')
 
     # --- yesterday ---
@@ -59,15 +77,28 @@ def main():
     p_git.add_argument('--since', default='yesterday', help='Git since filter')
     p_git.add_argument('--json', action='store_true', help='JSON output')
 
+    # --- search ---
+    p_search = sub.add_parser('search', help='Search entries by keyword')
+    p_search.add_argument('keyword', help='Search keyword')
+    p_search.add_argument('--project', help='Filter by project')
+    p_search.add_argument('--type', dest='etype', choices=['log', 'plan', 'note'],
+                          help='Filter by entry type')
+    p_search.add_argument('--limit', type=int, default=10, help='Max results')
+    p_search.add_argument('--json', action='store_true', help='JSON output')
+
+    # --- week ---
+    p_week = sub.add_parser('week', help='Show weekly summary')
+    p_week.add_argument('--json', action='store_true', help='JSON output')
+
     # --- prompt ---
     p_prompt = sub.add_parser('prompt', help='Interactive daily check-in')
-    p_prompt.add_argument('--limit', '-n', type=int, default=5,
+    p_prompt.add_argument('--limit', '-n', type=int, default=conf.prompt_limit,
                           help='Number of recent entries to show')
 
     args = parser.parse_args()
 
     if not args.command:
-        _prompt(args)
+        _prompt(args, conf)
         return
 
     # --- dispatch ---
@@ -75,11 +106,16 @@ def main():
         'add': _handle_add,
         'log': _handle_log,
         'plan': _handle_plan,
+        'note': _handle_note,
         'done': _handle_done,
+        'edit': _handle_edit,
+        'rm': _handle_rm,
         'status': _handle_status,
         'yesterday': _handle_yesterday,
         'recent': _handle_recent,
         'gitlog': _handle_gitlog,
+        'search': _handle_search,
+        'week': _handle_week,
         'prompt': _prompt,
     }
     handler = handlers.get(args.command)
@@ -128,16 +164,56 @@ def _handle_plan(args):
     print(f'[OK] Plan added (id={eid}) for "{args.project}"')
 
 
+def _handle_note(args):
+    msg = ' '.join(args.message)
+    proj = db.get_or_create_project(args.project)
+    if not _check_duplicate_and_confirm(proj, 'note', msg):
+        return
+    eid = db.add_entry(proj, 'note', msg)
+    print(f'[OK] Note added for "{args.project}"')
+
+
 def _handle_done(args):
     proj = db.get_project(args.project)
     if not proj:
         print(f'[ERROR] Project "{args.project}" not found')
         return
-    ok = db.mark_done(args.todo_id, proj['id'])
-    if ok:
-        print(f'[OK] Plan #{args.todo_id} marked done for "{args.project}"')
+    if args.undo:
+        ok = db.mark_undone(args.todo_id, proj['id'])
+        if ok:
+            print(f'[OK] Plan #{args.todo_id} marked not done for "{args.project}"')
+        else:
+            print(f'[ERROR] Plan #{args.todo_id} not found for "{args.project}"')
     else:
-        print(f'[ERROR] Plan #{args.todo_id} not found for "{args.project}"')
+        ok = db.mark_done(args.todo_id, proj['id'])
+        if ok:
+            print(f'[OK] Plan #{args.todo_id} marked done for "{args.project}"')
+        else:
+            print(f'[ERROR] Plan #{args.todo_id} not found for "{args.project}"')
+
+
+def _handle_edit(args):
+    msg = ' '.join(args.message)
+    entry = db.get_entry(args.entry_id)
+    if not entry:
+        print(f'[ERROR] Entry #{args.entry_id} not found')
+        return
+    db.update_entry(args.entry_id, msg)
+    print(f'[OK] Entry #{args.entry_id} updated')
+
+
+def _handle_rm(args):
+    entry = db.get_entry(args.entry_id)
+    if not entry:
+        print(f'[ERROR] Entry #{args.entry_id} not found')
+        return
+    print(f'Entry #{args.entry_id}: [{entry["type"]}] {entry["project_name"]}: {entry["message"]}')
+    resp = input('Are you sure? [y/N] ').strip().lower()
+    if resp != 'y' and resp != 'yes':
+        print('[CANCEL] Deletion aborted')
+        return
+    db.delete_entry(args.entry_id)
+    print(f'[OK] Entry #{args.entry_id} deleted')
 
 
 def _handle_status(args):
@@ -201,8 +277,33 @@ def _handle_gitlog(args):
     gitlog.display_git_log(commits, args.json)
 
 
-def _prompt(args=None):
-    limit = args.limit if args is not None else 5
+def _handle_search(args):
+    project_id = None
+    if args.project:
+        proj = db.get_project(args.project)
+        if not proj:
+            print(f'[ERROR] Project "{args.project}" not found')
+            return
+        project_id = proj['id']
+    entries = db.search_entries(args.keyword, project_id=project_id, etype=args.etype, limit=args.limit)
+    if not entries:
+        print('  (no matching entries)')
+        return
+    disp.display_recent(entries, args.json)
+
+
+def _handle_week(args):
+    stats = db.get_week_stats()
+    disp.display_week_summary(stats, args.json)
+
+
+def _prompt(args=None, conf=None):
+    if args is not None:
+        limit = args.limit
+    elif conf is not None:
+        limit = conf.prompt_limit
+    else:
+        limit = 5
     yesterday_entries = db.get_all_entries(since=db.yesterday_start(), limit=limit)
     ys = db.yesterday_start()
     ye = db.yesterday_end()
@@ -241,8 +342,8 @@ def _prompt(args=None):
         proj_name = proj_name.strip()
         msg = msg.strip()
     else:
-        # default to "general" project
-        proj_name = 'general'
+        default = conf.default_project if conf else 'general'
+        proj_name = default
         msg = line
 
     if msg:
